@@ -1,0 +1,52 @@
+"============================================================"
+"  crc.jov -- CRC-32 used to authenticate the nav DB cycle.  "
+"  Polynomial is the IEEE 802.3 / ISO 3309 standard          "
+"  0x04C11DB7, reflected, init = 0xFFFFFFFF, xorout = 0xFFFF "
+"  FFFF -- identical to the value produced by the cycle      "
+"  manufacturer's tooling.                                   "
+"============================================================"
+
+START
+COMPOOL FMS_CP;
+
+"Reflected polynomial 0xEDB88320"
+CONSTANT ITEM CRC_POLY U 32 = 0xEDB88320;
+
+ITEM CRC_TBL (256) U 32;
+ITEM CRC_TBL_READY B = FALSE;
+
+PROC CRC_INIT;
+  ITEM I S 16; ITEM J S 8; ITEM C U 32;
+BEGIN
+  FOR I = 0 BY 1 WHILE I < 256;
+    C = I;
+    FOR J = 0 BY 1 WHILE J < 8;
+      IF (C AND 1) = 1 THEN
+        C = (C SHR 1) XOR CRC_POLY;
+      ELSE
+        C = C SHR 1;
+      END;
+    END;
+    CRC_TBL(I) = C;
+  END;
+  CRC_TBL_READY = TRUE;
+END;
+
+"------------------------------------------------------------"
+"  CRC32 -- compute the CRC-32 over BUF[0 .. N-1].           "
+"  Returns the running register; caller XORs with 0xFFFFFFFF "
+"  when finalising.                                          "
+"------------------------------------------------------------"
+PROC CRC32 (BUF : ARRAY U 8; N : S 32; OUT : U 32);
+  ITEM I S 32; ITEM IDX U 8; ITEM C U 32;
+BEGIN
+  IF NOT CRC_TBL_READY THEN CALL CRC_INIT; END;
+  C = 0;
+  FOR I = 0 BY 1 WHILE I < N;
+    IDX = (C XOR BUF(I)) AND 0xFF;
+    C = (C SHR 8) XOR CRC_TBL(IDX);
+  END;
+  OUT = C;
+END;
+
+TERM

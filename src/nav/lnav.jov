@@ -1,0 +1,76 @@
+"============================================================"
+"  lnav.jov -- lateral navigation: roll-command from XTK     "
+"  and TKE on the active leg. Drives the autopilot ROLL bus."
+"============================================================"
+
+START
+COMPOOL FMS_CP;
+
+EXTERNAL PROC GC_DIST (P1: T_LATLON; P2: T_LATLON; D: F);
+EXTERNAL PROC GC_BRG  (P1: T_LATLON; P2: T_LATLON; B: F);
+EXTERNAL PROC XTRACK  (PA: T_LATLON; PB: T_LATLON;
+                       PC: T_LATLON; XT: F);
+
+"Gains tuned at TAS = 230 kt. Authority limited at 25 deg."
+ITEM K_XTK   F = 0.0030;        "rad / m"
+ITEM K_TKE   F = 0.8;           "rad / rad"
+ITEM ROLL_LIM F = 0.4363;       "25 deg in rad"
+
+"Outputs (read by autopilot.jov)"
+ITEM LNAV_ROLL_CMD F;           "rad, right-positive"
+ITEM LNAV_XTK_M    F;           "signed cross-track"
+ITEM LNAV_TKE      F;           "track-angle error"
+ITEM LNAV_VALID    B;
+
+"------------------------------------------------------------"
+"  LNAV_FRAME -- 50 Hz update.                               "
+"------------------------------------------------------------"
+PROC LNAV_FRAME;
+  ITEM PA T_LATLON; ITEM PB T_LATLON;
+  ITEM LEG_CRS F; ITEM CMD F; ITEM TKE F;
+BEGIN
+  LNAV_VALID = FALSE;
+  IF AFP_IDX < 1 OR AFP_IDX >= AFP_N THEN RETURN; END;
+
+  "FROM = previous waypoint, TO = active waypoint"
+  PA = AFP(AFP_IDX - 1).POS;
+  PB = AFP(AFP_IDX    ).POS;
+
+  CALL XTRACK(PA, PB, POS_FIX, LNAV_XTK_M);
+  CALL GC_BRG(PA, PB, LEG_CRS);
+
+  "Track angle error: leg course minus current track.        "
+  "Wrap to (-pi, pi].                                        "
+  TKE = LEG_CRS - TRK_TRUE;
+  IF TKE >  PI THEN TKE = TKE - TWO_PI; END;
+  IF TKE < -PI THEN TKE = TKE + TWO_PI; END;
+  LNAV_TKE = TKE;
+
+  "Roll command: lateral PD on cross-track + track-angle err."
+  CMD = K_XTK * LNAV_XTK_M + K_TKE * TKE;
+
+  "Saturate to bank limit."
+  IF CMD >  ROLL_LIM THEN CMD =  ROLL_LIM; END;
+  IF CMD < -ROLL_LIM THEN CMD = -ROLL_LIM; END;
+
+  LNAV_ROLL_CMD = CMD;
+  LNAV_VALID    = TRUE;
+END;
+
+"------------------------------------------------------------"
+"  LNAV_TURN_ANTICIPATION -- compute turn-initiation point   "
+"  on a fly-by waypoint. Returns metres before the fix at    "
+"  which the AP should roll into the turn.                   "
+"  Standard formula: r * tan(theta/2), with r the desired    "
+"  turn radius and theta the course change.                  "
+"------------------------------------------------------------"
+PROC LNAV_TURN_ANT (TAS : F; BANK : F; DCRS : F : F);
+  ITEM R F; ITEM TH F;
+BEGIN
+  "radius from balanced turn: V^2 / (g * tan(bank))"
+  R = (TAS * TAS) / (ISA_G0 * TAN(BANK));
+  TH = ABS(DCRS);
+  LNAV_TURN_ANT = R * TAN(TH * 0.5);
+END;
+
+TERM

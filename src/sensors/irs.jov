@@ -1,0 +1,103 @@
+"============================================================"
+"  irs.jov -- inertial reference strapdown propagation.      "
+"  100 Hz integration of body-rate / specific-force from the "
+"  ring-laser-gyro IRU (ARINC 704A interface).               "
+"============================================================"
+
+START
+COMPOOL FMS_CP;
+
+EXTERNAL PROC LLH_TO_ECEF (P:T_LATLON; H:F; E:T_ECEF);
+
+"Most-recent strapdown state (NED frame)."
+ITEM IRS_POS T_LATLON;
+ITEM IRS_H_M F;
+ITEM IRS_VEL T_NEDVEL;
+ITEM IRS_QUAT T_QUAT;       "body to NED"
+
+"Sensor biases (estimated by the EKF; fed back here)."
+ITEM IRS_BA (3) F;          "accel bias, m/s^2"
+ITEM IRS_BG (3) F;          "gyro  bias, rad/s"
+
+"Last sample, for trapezoidal integration."
+ITEM PREV_F (3) F;          "specific force, body"
+ITEM PREV_W (3) F;          "body rate,      body"
+ITEM PREV_T B = FALSE;
+
+"------------------------------------------------------------"
+"  IRS_PROP -- one strapdown step. DT typically 0.01 s.      "
+"  F_B and W_B are the raw IMU samples (body axes).          "
+"------------------------------------------------------------"
+PROC IRS_PROP (F_B : ARRAY F; W_B : ARRAY F; DT : F);
+  ITEM I S 16;
+  ITEM FC (3) F; ITEM WC (3) F;
+  ITEM FN (3) F;              "specific force in NED"
+  ITEM Q  T_QUAT; ITEM DQ T_QUAT;
+  ITEM W2 F;
+BEGIN
+  "remove biases"
+  FOR I = 0 BY 1 WHILE I < 3;
+    FC(I) = F_B(I) - IRS_BA(I);
+    WC(I) = W_B(I) - IRS_BG(I);
+  END;
+
+  "------------------------------------------------------"
+  "  Quaternion update (small-angle, first-order).       "
+  "  q' = q + 0.5 * Omega(w) * q * dt                     "
+  "------------------------------------------------------"
+  Q  = IRS_QUAT;
+  DQ.Q0 = -0.5 * (WC(0)*Q.Q1 + WC(1)*Q.Q2 + WC(2)*Q.Q3);
+  DQ.Q1 =  0.5 * (WC(0)*Q.Q0 + WC(2)*Q.Q2 - WC(1)*Q.Q3);
+  DQ.Q2 =  0.5 * (WC(1)*Q.Q0 - WC(2)*Q.Q1 + WC(0)*Q.Q3);
+  DQ.Q3 =  0.5 * (WC(2)*Q.Q0 + WC(1)*Q.Q1 - WC(0)*Q.Q2);
+  IRS_QUAT.Q0 = Q.Q0 + DQ.Q0 * DT;
+  IRS_QUAT.Q1 = Q.Q1 + DQ.Q1 * DT;
+  IRS_QUAT.Q2 = Q.Q2 + DQ.Q2 * DT;
+  IRS_QUAT.Q3 = Q.Q3 + DQ.Q3 * DT;
+
+  "Renormalise; quaternion is unit norm by construction."
+  W2 = SQRT(IRS_QUAT.Q0**2 + IRS_QUAT.Q1**2
+          + IRS_QUAT.Q2**2 + IRS_QUAT.Q3**2);
+  IRS_QUAT.Q0 = IRS_QUAT.Q0 / W2;
+  IRS_QUAT.Q1 = IRS_QUAT.Q1 / W2;
+  IRS_QUAT.Q2 = IRS_QUAT.Q2 / W2;
+  IRS_QUAT.Q3 = IRS_QUAT.Q3 / W2;
+
+  "------------------------------------------------------"
+  "  Specific force into NED (using DCM derived from q). "
+  "  This is the simplified 'flat-Earth' rotation -- the "
+  "  Coriolis and transport-rate corrections are applied "
+  "  by the EKF mechanisation, not here.                 "
+  "------------------------------------------------------"
+  CALL Q_ROTATE(IRS_QUAT, FC, FN);
+
+  "Velocity update; gravity added to vertical (NED-Down)."
+  IRS_VEL.VN = IRS_VEL.VN + FN(0) * DT;
+  IRS_VEL.VE = IRS_VEL.VE + FN(1) * DT;
+  IRS_VEL.VD = IRS_VEL.VD + (FN(2) + ISA_G0) * DT;
+
+  "Position update -- forward Euler is sufficient at 100Hz."
+  IRS_H_M     = IRS_H_M     - IRS_VEL.VD * DT;
+  IRS_POS.LAT = IRS_POS.LAT + (IRS_VEL.VN /
+                              (WGS_A + IRS_H_M)) * DT;
+  IRS_POS.LON = IRS_POS.LON + (IRS_VEL.VE /
+                              (WGS_A * COS(IRS_POS.LAT))) * DT;
+END;
+
+"Apply quaternion rotation V_n = q * V_b * q^-1 -- inlined."
+PROC Q_ROTATE (Q:T_QUAT; VB:ARRAY F; VN:ARRAY F);
+  ITEM Q0 F; ITEM Q1 F; ITEM Q2 F; ITEM Q3 F;
+BEGIN
+  Q0 = Q.Q0; Q1 = Q.Q1; Q2 = Q.Q2; Q3 = Q.Q3;
+  VN(0) = (Q0*Q0+Q1*Q1-Q2*Q2-Q3*Q3)*VB(0)
+        + 2.0*(Q1*Q2 - Q0*Q3)*VB(1)
+        + 2.0*(Q1*Q3 + Q0*Q2)*VB(2);
+  VN(1) = 2.0*(Q1*Q2 + Q0*Q3)*VB(0)
+        + (Q0*Q0-Q1*Q1+Q2*Q2-Q3*Q3)*VB(1)
+        + 2.0*(Q2*Q3 - Q0*Q1)*VB(2);
+  VN(2) = 2.0*(Q1*Q3 - Q0*Q2)*VB(0)
+        + 2.0*(Q2*Q3 + Q0*Q1)*VB(1)
+        + (Q0*Q0-Q1*Q1-Q2*Q2+Q3*Q3)*VB(2);
+END;
+
+TERM

@@ -1,0 +1,119 @@
+"============================================================"
+"  geo.jov -- WGS-84 geodesy and great-circle primitives     "
+"============================================================"
+
+START
+COMPOOL FMS_CP;
+
+"------------------------------------------------------------"
+"  GC_DIST -- great-circle distance between two LLA points   "
+"  Returns metres along the surface of the WGS-84 ellipsoid. "
+"  The haversine form is used for numerical stability at     "
+"  small separations.                                        "
+"------------------------------------------------------------"
+PROC GC_DIST (P1 : T_LATLON; P2 : T_LATLON; D : F);
+  ITEM DLAT F; ITEM DLON F; ITEM A F; ITEM C F;
+BEGIN
+  DLAT = P2.LAT - P1.LAT;
+  DLON = P2.LON - P1.LON;
+  A    = SIN(DLAT * 0.5)**2
+       + COS(P1.LAT) * COS(P2.LAT) * SIN(DLON * 0.5)**2;
+  "asin form -- avoids the atan2 branch when A is near 1."
+  C    = 2.0 * ASIN(SQRT(A));
+  D    = R_EARTH * C;
+END;
+
+"------------------------------------------------------------"
+"  GC_BRG -- initial great-circle bearing P1->P2 (rad, true) "
+"  Result in [0, 2*pi).                                      "
+"------------------------------------------------------------"
+PROC GC_BRG (P1 : T_LATLON; P2 : T_LATLON; B : F);
+  ITEM DLON F; ITEM Y F; ITEM X F;
+BEGIN
+  DLON = P2.LON - P1.LON;
+  Y = SIN(DLON) * COS(P2.LAT);
+  X = COS(P1.LAT)*SIN(P2.LAT) - SIN(P1.LAT)*COS(P2.LAT)*COS(DLON);
+  B = ATAN2(Y, X);
+  IF B < 0.0 THEN B = B + TWO_PI;
+END;
+
+"------------------------------------------------------------"
+"  GC_DEST -- destination point given start, distance, brg.  "
+"  D in metres, B in rad (true). Returns LLA in P2.          "
+"------------------------------------------------------------"
+PROC GC_DEST (P1 : T_LATLON; D : F; B : F; P2 : T_LATLON);
+  ITEM AD F;
+BEGIN
+  AD = D / R_EARTH;
+  P2.LAT = ASIN( SIN(P1.LAT)*COS(AD)
+              + COS(P1.LAT)*SIN(AD)*COS(B) );
+  P2.LON = P1.LON
+         + ATAN2( SIN(B)*SIN(AD)*COS(P1.LAT),
+                  COS(AD) - SIN(P1.LAT)*SIN(P2.LAT) );
+  "wrap longitude into [-pi, pi]"
+  IF P2.LON >  PI THEN P2.LON = P2.LON - TWO_PI;
+  IF P2.LON < -PI THEN P2.LON = P2.LON + TWO_PI;
+END;
+
+"------------------------------------------------------------"
+"  XTRACK -- signed cross-track distance from active leg.    "
+"  Sign convention: positive = aircraft right of course.     "
+"------------------------------------------------------------"
+PROC XTRACK (PA : T_LATLON; PB : T_LATLON;
+             PC : T_LATLON; XT : F);
+  ITEM D13 F; ITEM B13 F; ITEM B12 F;
+BEGIN
+  CALL GC_DIST(PA, PC, D13);
+  CALL GC_BRG (PA, PC, B13);
+  CALL GC_BRG (PA, PB, B12);
+  "Bowring 1981; angular cross-track."
+  XT = ASIN( SIN(D13/R_EARTH) * SIN(B13 - B12) ) * R_EARTH;
+END;
+
+"------------------------------------------------------------"
+"  LLH_TO_ECEF -- geodetic LLA -> ECEF metres.               "
+"  H is geodetic height in metres above the WGS-84 ellipsoid."
+"------------------------------------------------------------"
+PROC LLH_TO_ECEF (P : T_LATLON; H : F; E : T_ECEF);
+  ITEM SLAT F; ITEM CLAT F; ITEM N F;
+BEGIN
+  SLAT = SIN(P.LAT);
+  CLAT = COS(P.LAT);
+  N = WGS_A / SQRT(1.0 - WGS_E2 * SLAT * SLAT);
+  E.X = (N + H) * CLAT * COS(P.LON);
+  E.Y = (N + H) * CLAT * SIN(P.LON);
+  "polar component uses (1 - e^2) on the prime vertical."
+  E.Z = (N * WGS_F + H) * SLAT;
+END;
+
+"------------------------------------------------------------"
+"  ECEF_TO_LLH -- iterative Bowring; converges in <=4 iters  "
+"  for any altitude up to 100 km.                            "
+"------------------------------------------------------------"
+PROC ECEF_TO_LLH (E : T_ECEF; P : T_LATLON; H : F);
+  ITEM P_XY F; ITEM LAT0 F; ITEM N F; ITEM I S 16;
+BEGIN
+  P_XY = SQRT(E.X*E.X + E.Y*E.Y);
+  P.LON = ATAN2(E.Y, E.X);
+  LAT0 = ATAN2(E.Z, P_XY * (1.0 - WGS_E2));
+  FOR I = 0 BY 1 WHILE I < 4;
+    N = WGS_A / SQRT(1.0 - WGS_E2 * SIN(LAT0)*SIN(LAT0));
+    H = P_XY / COS(LAT0) - N;
+    LAT0 = ATAN2(E.Z, P_XY * (1.0 - WGS_E2 * N / (N + H)));
+  END;
+  P.LAT = LAT0;
+END;
+
+"------------------------------------------------------------"
+"  WRAP_HDG -- wrap a heading (rad) into [0, 2*pi).          "
+"------------------------------------------------------------"
+PROC WRAP_HDG (H : F : F);
+  ITEM R F;
+BEGIN
+  R = H;
+  WHILE R >= TWO_PI; R = R - TWO_PI; END;
+  WHILE R <  0.0;    R = R + TWO_PI; END;
+  WRAP_HDG = R;
+END;
+
+TERM

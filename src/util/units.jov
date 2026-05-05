@@ -1,0 +1,55 @@
+"============================================================"
+"  units.jov -- unit conversion helpers.                     "
+"============================================================"
+
+START
+COMPOOL FMS_CP;
+
+PROC FT_TO_M (X : F : F);
+BEGIN FT_TO_M = X * M_PER_FT; END;
+
+PROC M_TO_FT (X : F : F);
+BEGIN M_TO_FT = X * FT_PER_M; END;
+
+PROC KT_TO_MS (X : F : F);
+BEGIN KT_TO_MS = X * KT2MS; END;
+
+PROC MS_TO_KT (X : F : F);
+BEGIN MS_TO_KT = X * MS2KT; END;
+
+PROC NM_TO_M (X : F : F);
+BEGIN NM_TO_M = X * M_PER_NM; END;
+
+PROC M_TO_NM (X : F : F);
+BEGIN M_TO_NM = X * NM_PER_M; END;
+
+"------------------------------------------------------------"
+"  CAS_TO_TAS -- calibrated airspeed (m/s) to true airspeed  "
+"  (m/s), given static pressure (Pa) and static temp (K).    "
+"  Uses the compressible Bernoulli relation; valid for       "
+"  subsonic, no Mach correction beyond gamma=1.4.            "
+"------------------------------------------------------------"
+PROC CAS_TO_TAS (CAS : F; PS : F; TS : F : F);
+  ITEM QC F; ITEM M2 F; ITEM A F;
+BEGIN
+  "impact pressure from CAS (Rayleigh)"
+  QC = ISA_P0 *
+       ( (1.0 + 0.2 * (CAS/340.294)*(CAS/340.294))**3.5 - 1.0 );
+  "Mach^2 from impact pressure and ambient static"
+  M2 = 5.0 * ( (QC/PS + 1.0)**(2.0/7.0) - 1.0 );
+  A  = SQRT(ISA_GAMMA * ISA_R * TS);
+  CAS_TO_TAS = A * SQRT(M2);
+END;
+
+"------------------------------------------------------------"
+"  PRESS_TO_ALT -- pressure altitude (m) from static pressure"
+"  Standard ISA tropopause at 11 km.                         "
+"------------------------------------------------------------"
+PROC PRESS_TO_ALT (PS : F : F);
+BEGIN
+  "h = T0/L * (1 - (P/P0)^(R*L/g))"
+  PRESS_TO_ALT = (ISA_T0 / ISA_LAPSE)
+               * (1.0 - (PS/ISA_P0)**(ISA_R*ISA_LAPSE/ISA_G0));
+END;
+
+TERM

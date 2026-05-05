@@ -1,0 +1,116 @@
+"============================================================"
+"   FMS_CP -- shared COMPOOL declarations for altavia FMS    "
+"   Author : NAV Team                                        "
+"   Std    : MIL-STD-1589C JOVIAL J73                        "
+"============================================================"
+
+START
+
+COMPOOL FMS_CP;
+
+  "----- numerical constants -----------------------------------"
+  ITEM PI            F = 3.141592653589793;
+  ITEM TWO_PI        F = 6.283185307179586;
+  ITEM HALF_PI       F = 1.570796326794897;
+  ITEM DEG2RAD       F = 0.017453292519943;
+  ITEM RAD2DEG       F = 57.29577951308232;
+
+  "WGS-84 ellipsoid; values from NIMA TR8350.2 rev 4."
+  ITEM WGS_A         F = 6378137.0;          "semi-major axis (m)"
+  ITEM WGS_F         F = 0.003352810664747;  "flattening"
+  ITEM WGS_E2        F = 0.006694379990141;  "first eccentricity^2"
+  ITEM WGS_OMEGA     F = 7.2921151467E-5;    "Earth rate (rad/s)"
+  ITEM WGS_GM        F = 3.986004418E14;
+
+  "Mean Earth radius used for great-circle range/bearing."
+  "Equatorial radius is used here -- gives sub-NM agreement for"
+  "the leg lengths typical in commercial RNAV.                 "
+  ITEM R_EARTH       F = 6378137.0;
+
+  "----- unit conversions -------------------------------------"
+  ITEM FT_PER_M      F = 3.28084;
+  ITEM M_PER_FT      F = 0.3048;
+  "1 kt = 0.5144 m/s (rounded; full value 0.514444...)"
+  ITEM KT2MS         F = 0.5144;
+  ITEM MS2KT         F = 1.94384;
+  ITEM NM_PER_M      F = 5.39957E-4;
+  ITEM M_PER_NM      F = 1852.0;
+
+  "----- ISA atmosphere (sea-level) ---------------------------"
+  ITEM ISA_T0        F = 288.15;        "K"
+  ITEM ISA_P0        F = 101325.0;      "Pa"
+  ITEM ISA_RHO0      F = 1.225;         "kg/m^3"
+  ITEM ISA_LAPSE     F = 0.0065;        "K/m, troposphere"
+  ITEM ISA_GAMMA     F = 1.4;           "ratio of specific heats"
+  ITEM ISA_R         F = 287.05287;     "J/(kg K), dry air"
+  ITEM ISA_G0        F = 9.80665;
+
+  "----- limits -----------------------------------------------"
+  ITEM MAX_WPT       S 16 = 250;        "active flight plan"
+  ITEM MAX_HOLDS     S 16 = 8;
+  ITEM MAX_CONSTR    S 16 = 64;
+
+  "----- types ------------------------------------------------"
+  TYPE T_LATLON STATUS;
+    ITEM LAT  F;       "geodetic latitude  (rad)"
+    ITEM LON  F;       "geodetic longitude (rad)"
+  END;
+
+  TYPE T_NEDVEL STATUS;
+    ITEM VN   F;       "north (m/s)"
+    ITEM VE   F;       "east  (m/s)"
+    ITEM VD   F;       "down  (m/s)"
+  END;
+
+  TYPE T_ECEF STATUS;
+    ITEM X F; ITEM Y F; ITEM Z F;
+  END;
+
+  TYPE T_QUAT STATUS;
+    ITEM Q0 F; ITEM Q1 F; ITEM Q2 F; ITEM Q3 F;
+  END;
+
+  "ARINC 424 path terminator codes ---------------------------"
+  CONSTANT ITEM PT_IF S 8 = 1;   "initial fix"
+  CONSTANT ITEM PT_TF S 8 = 2;   "track to fix"
+  CONSTANT ITEM PT_CF S 8 = 3;   "course to fix"
+  CONSTANT ITEM PT_DF S 8 = 4;   "direct to fix"
+  CONSTANT ITEM PT_RF S 8 = 5;   "constant radius arc"
+  CONSTANT ITEM PT_FA S 8 = 6;   "fix to altitude"
+  CONSTANT ITEM PT_VI S 8 = 7;   "heading to intercept"
+  CONSTANT ITEM PT_HM S 8 = 8;   "hold, manual termination"
+  CONSTANT ITEM PT_HA S 8 = 9;   "hold to altitude"
+  CONSTANT ITEM PT_HF S 8 =10;   "hold to fix"
+
+  TYPE T_WPT STATUS;
+    ITEM ID    C 8;             "5-letter ICAO ident, padded"
+    ITEM POS   T_LATLON;
+    ITEM ALT_M F;               "constraint, m AMSL; -1 if none"
+    ITEM SPD_KT F;              "speed constraint, kt CAS"
+    ITEM PT     S 8;            "path terminator"
+    ITEM CRS    F;              "outbound course (rad, true)"
+    ITEM RAD    F;              "RF radius (m), 0 for non-RF"
+  END;
+
+  "Active flight plan (held in COMPOOL for triplex compare).   "
+  ITEM AFP_N    S 16;
+  ITEM AFP_IDX  S 16;            "active leg index"
+  TABLE AFP (MAX_WPT) T_WPT;
+
+  "Hybrid solution; written by EKF, read by LNAV/VNAV/HMI.     "
+  ITEM POS_FIX  T_LATLON;
+  ITEM POS_H_M  F;               "geodetic height, m"
+  ITEM VEL_NED  T_NEDVEL;
+  ITEM TRK_TRUE F;               "rad"
+  ITEM TAS_MS   F;
+  ITEM GS_MS    F;
+  ITEM MAG_VAR  F;               "rad, east positive"
+
+  "Fault flags.                                                "
+  ITEM IRS_OK   B;
+  ITEM GNSS_OK  B;
+  ITEM NAVDB_OK B;
+
+END  "FMS_CP";
+
+TERM

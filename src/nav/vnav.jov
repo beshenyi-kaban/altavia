@@ -1,0 +1,89 @@
+"============================================================"
+"  vnav.jov -- vertical navigation: builds a backwards path  "
+"  from the descent end-point through speed/altitude         "
+"  constraints and computes V/S, FPA, and TOD distance.      "
+"============================================================"
+
+START
+COMPOOL FMS_CP;
+
+EXTERNAL PROC GC_DIST (P1: T_LATLON; P2: T_LATLON; D: F);
+EXTERNAL PROC WPT_DTG (DTG : F);
+
+"Idle descent gradient (typ. 3.0 deg = 0.0524 rad)"
+ITEM IDLE_FPA F = 0.0524;
+
+"Outputs"
+ITEM VNAV_TOD_DTG_M F;     "distance to top of descent"
+ITEM VNAV_TGT_ALT_M F;     "target alt at present DTG"
+ITEM VNAV_TGT_VS_MS F;     "vertical speed command"
+ITEM VNAV_VALID     B;
+
+"Cruise altitude (m). Set by the FMC pilot interface."
+ITEM CRZ_ALT_M F;
+
+"------------------------------------------------------------"
+"  VNAV_BUILD -- backward sweep. Walks the active flight     "
+"  plan from the runway threshold back to the cruise leg,    "
+"  honouring AT and AT-OR-ABOVE altitude constraints.        "
+"  Result: TOD distance from the active leg, in metres.      "
+"------------------------------------------------------------"
+PROC VNAV_BUILD;
+  ITEM I S 16; ITEM SEG F; ITEM ACC F;
+  ITEM ALT_TGT F;
+BEGIN
+  VNAV_VALID = FALSE;
+  IF AFP_N <= 1 THEN RETURN; END;
+
+  "Start at last waypoint with the runway threshold elevation"
+  ALT_TGT = AFP(AFP_N - 1).ALT_M;
+  IF ALT_TGT < 0.0 THEN ALT_TGT = 0.0; END;
+  ACC = 0.0;
+
+  "Walk backwards through the legs."
+  FOR I = AFP_N - 1 BY -1 WHILE I > AFP_IDX;
+    CALL GC_DIST(AFP(I-1).POS, AFP(I).POS, SEG);
+    ACC = ACC + SEG;
+    "Climb constraint dominates a descending plan."
+    IF AFP(I-1).ALT_M >= 0.0 THEN
+      IF AFP(I-1).ALT_M > ALT_TGT THEN
+        ALT_TGT = AFP(I-1).ALT_M;
+      END;
+    END;
+    "If we have reached cruise, this is TOD."
+    IF ALT_TGT + ACC * IDLE_FPA >= CRZ_ALT_M THEN
+      VNAV_TOD_DTG_M = ACC;
+      VNAV_VALID = TRUE;
+      RETURN;
+    END;
+  END;
+
+  "Never crossed cruise -- whole plan is below CRZ_ALT."
+  VNAV_TOD_DTG_M = ACC;
+  VNAV_VALID = TRUE;
+END;
+
+"------------------------------------------------------------"
+"  VNAV_FRAME -- 50 Hz update; computes target altitude and  "
+"  the V/S command sent to the autothrust/elevator loops.    "
+"------------------------------------------------------------"
+PROC VNAV_FRAME;
+  ITEM DTG F; ITEM DALT F;
+BEGIN
+  IF NOT VNAV_VALID THEN RETURN; END;
+  CALL WPT_DTG(DTG);
+
+  IF DTG > VNAV_TOD_DTG_M THEN
+    "still in cruise"
+    VNAV_TGT_ALT_M = CRZ_ALT_M;
+    VNAV_TGT_VS_MS = 0.0;
+  ELSE
+    "on idle path; project altitude from runway end"
+    VNAV_TGT_ALT_M = DTG * IDLE_FPA;
+    DALT = VNAV_TGT_ALT_M - POS_H_M;
+    "V/S = ground-speed * sin(FPA); negative = descent"
+    VNAV_TGT_VS_MS = -GS_MS * IDLE_FPA;
+  END;
+END;
+
+TERM

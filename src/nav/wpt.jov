@@ -1,0 +1,82 @@
+"============================================================"
+"  wpt.jov -- waypoint / leg sequencer for the active FP.    "
+"============================================================"
+
+START
+COMPOOL FMS_CP;
+
+EXTERNAL PROC GC_DIST (P1: T_LATLON; P2: T_LATLON; D: F);
+EXTERNAL PROC GC_BRG  (P1: T_LATLON; P2: T_LATLON; B: F);
+
+"Distance threshold for fly-by leg sequencing (m)."
+"At 250 kt GS the trigger is reached ~3 s before abeam."
+ITEM SEQ_DIST_M F = 600.0;
+
+"------------------------------------------------------------"
+"  WPT_SEQ -- evaluated each frame; advances AFP_IDX when    "
+"  the active leg's terminator condition is satisfied.       "
+"  Side-effect: writes AFP_IDX in COMPOOL.                   "
+"------------------------------------------------------------"
+PROC WPT_SEQ;
+  ITEM TO_WPT T_WPT; ITEM D F; ITEM B F; ITEM CB F;
+BEGIN
+  IF AFP_IDX < 0 THEN RETURN; END;
+  IF AFP_IDX >= AFP_N THEN RETURN; END;
+
+  TO_WPT = AFP(AFP_IDX);
+
+  "distance from present position to the active TO waypoint"
+  CALL GC_DIST(POS_FIX, TO_WPT.POS, D);
+
+  "Sequence on slant-range threshold; for fly-by waypoints   "
+  "the abeam test would be more accurate but the range test  "
+  "is conservative within RNP-1.                             "
+  IF D < SEQ_DIST_M THEN
+    AFP_IDX = AFP_IDX + 1;
+    RETURN;
+  END;
+
+  "Course-overshoot guard -- if the bearing to the TO point  "
+  "has flipped (>90 deg from the leg course) we sequence too,"
+  "otherwise we would loiter forever past a missed fly-by.   "
+  CALL GC_BRG(POS_FIX, TO_WPT.POS, B);
+  CB = B - TO_WPT.CRS;
+  IF CB >  PI THEN CB = CB - TWO_PI; END;
+  IF CB < -PI THEN CB = CB + TWO_PI; END;
+  IF ABS(CB) > HALF_PI THEN AFP_IDX = AFP_IDX + 1; END;
+END;
+
+"------------------------------------------------------------"
+"  WPT_DTG -- distance-to-go from present position to the    "
+"  end of the flight plan, summed along great-circle legs.   "
+"  Used for ETA / fuel projections.                          "
+"------------------------------------------------------------"
+PROC WPT_DTG (DTG : F);
+  ITEM I S 16; ITEM SEG F;
+BEGIN
+  DTG = 0.0;
+  IF AFP_IDX < 0 OR AFP_N <= 0 THEN RETURN; END;
+  CALL GC_DIST(POS_FIX, AFP(AFP_IDX).POS, SEG);
+  DTG = SEG;
+  FOR I = AFP_IDX BY 1 WHILE I < AFP_N - 1;
+    CALL GC_DIST(AFP(I).POS, AFP(I+1).POS, SEG);
+    DTG = DTG + SEG;
+  END;
+END;
+
+"------------------------------------------------------------"
+"  WPT_LOOKUP -- linear scan of AFP for a 5-letter ident.    "
+"  The table is small (<=250) and the active leg cache       "
+"  hits the first comparand most of the time, so a B-tree    "
+"  would be overkill here.                                   "
+"------------------------------------------------------------"
+PROC WPT_LOOKUP (ID : C 8; IDX : S 16);
+  ITEM I S 16;
+BEGIN
+  IDX = -1;
+  FOR I = 0 BY 1 WHILE I < AFP_N;
+    IF AFP(I).ID = ID THEN IDX = I; RETURN; END;
+  END;
+END;
+
+TERM

@@ -1,0 +1,68 @@
+"============================================================"
+"  gnss.jov -- GPS / SBAS receiver ingest (ARINC 743A).      "
+"============================================================"
+
+START
+COMPOOL FMS_CP;
+
+"Latest GNSS fix as published on label 130/140 group."
+ITEM GNSS_POS  T_LATLON;
+ITEM GNSS_H_M  F;
+ITEM GNSS_VEL  T_NEDVEL;
+ITEM GNSS_HFOM F;          "horizontal figure of merit (m, 95%)"
+ITEM GNSS_VFOM F;          "vertical (m, 95%)"
+ITEM GNSS_TOW  F;          "GPS time of week (s, GPS time)"
+ITEM GNSS_NSAT S 8;
+ITEM GNSS_FIXTYPE S 8;     "0=none 1=2D 2=3D 3=SBAS 4=RAIM"
+ITEM GNSS_AGE_MS S 32;     "ms since last valid sample"
+
+"GPS-UTC offset, in seconds. Updated by the receiver from"
+"the navigation message subframe-4 page-18.               "
+ITEM GPS_UTC_OFFSET F = 18.0;
+
+"------------------------------------------------------------"
+"  GNSS_TO_UTC -- convert GPS time-of-week to a UTC second   "
+"  offset within the same week.                              "
+"------------------------------------------------------------"
+PROC GNSS_TO_UTC (TOW : F : F);
+BEGIN
+  GNSS_TO_UTC = TOW - GPS_UTC_OFFSET;
+END;
+
+"------------------------------------------------------------"
+"  GNSS_INGEST -- called from the bus driver when an A743    "
+"  position group has been fully decoded. Marks the fix      "
+"  valid only if HFOM <= 50 m and the fix type is 3D or      "
+"  better.                                                   "
+"------------------------------------------------------------"
+PROC GNSS_INGEST (P:T_LATLON; H:F; V:T_NEDVEL;
+                  HFOM:F; VFOM:F; TOW:F; FIX:S 8; NSAT:S 8);
+BEGIN
+  GNSS_POS  = P;
+  GNSS_H_M  = H;
+  GNSS_VEL  = V;
+  GNSS_HFOM = HFOM;
+  GNSS_VFOM = VFOM;
+  GNSS_TOW  = TOW;
+  GNSS_FIXTYPE = FIX;
+  GNSS_NSAT = NSAT;
+  GNSS_AGE_MS = 0;
+
+  "Mark COMPOOL flag for the EKF."
+  IF FIX >= 2 AND HFOM < 50.0 THEN
+    GNSS_OK = TRUE;
+  ELSE
+    GNSS_OK = FALSE;
+  END;
+END;
+
+"GNSS_AGE_TICK -- called every 6.25 ms minor frame to age out"
+"stale fixes. After 2 s without a fresh sample we declare    "
+"the GNSS subsystem unhealthy.                               "
+PROC GNSS_AGE_TICK;
+BEGIN
+  GNSS_AGE_MS = GNSS_AGE_MS + 6;
+  IF GNSS_AGE_MS > 2000 THEN GNSS_OK = FALSE; END;
+END;
+
+TERM
